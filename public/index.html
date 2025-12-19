@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jeopardy Game</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <div class="container">
+        <h1>🎮 What is Zan Game</h1>
+
+        <!-- Home Screen -->
+        <div id="homeScreen" class="screen active">
+            <button onclick="createRoom()">Create Game (Host)</button>
+            <button onclick="showJoinScreen()">Join Game (Player)</button>
+        </div>
+
+        <!-- Join Screen -->
+        <div id="joinScreen" class="screen">
+            <input type="text" id="roomCodeInput" placeholder="Enter Room Code" maxlength="6">
+            <input type="text" id="playerNameInput" placeholder="Your Name">
+            <button onclick="joinRoom()">Join</button>
+            <button onclick="showHomeScreen()">Back</button>
+        </div>
+
+        <!-- Lobby Screen -->
+        <div id="lobbyScreen" class="screen">
+            <div class="room-code" id="roomCodeDisplay"></div>
+            <h2>Players in Lobby:</h2>
+            <div class="players" id="playersList"></div>
+            <button id="startGameBtn" style="display: none;" onclick="startGame()">Start Game</button>
+        </div>
+
+        <!-- Game Screen -->
+        <div id="gameScreen" class="screen">
+            <div class="players" id="gamePlayersList"></div>
+            
+            <!-- Host Controls -->
+            <div id="hostControls" class="host-controls" style="display: none;">
+                <h2>Host Controls</h2>
+                <input type="text" id="questionInput" placeholder="Question">
+                <input type="text" id="answerInput" placeholder="Answer">
+                <input type="number" id="pointsInput" placeholder="Points" value="100">
+                <button onclick="askQuestion()">Ask Question</button>
+                
+                <div id="judgeControls" style="display: none;">
+                    <div class="buzzed-player" id="buzzedPlayerName"></div>
+                    <button onclick="judgeAnswer(true)" style="background: #4CAF50;">Correct ✓</button>
+                    <button onclick="judgeAnswer(false)" style="background: #f44336;">Incorrect ✗</button>
+                </div>
+            </div>
+
+            <!-- Player View -->
+            <div id="playerView" style="display: none;">
+                <div id="questionDisplay" class="question-box" style="display: none;">
+                    <div class="points" id="questionPoints"></div>
+                    <div class="question-text" id="questionText"></div>
+                    <button id="buzzBtn" onclick="buzz()" style="display: none;">BUZZ IN!</button>
+                    <div id="buzzedMessage" style="display: none; margin-top: 20px; font-size: 1.2em;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let isHost = false;
+        let roomCode = null;
+
+        function showScreen(screenId) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById(screenId).classList.add('active');
+        }
+
+        function showHomeScreen() { showScreen('homeScreen'); }
+        function showJoinScreen() { showScreen('joinScreen'); }
+
+        function createRoom() {
+            socket.emit('create-room', (response) => {
+                if (response.success) {
+                    isHost = true;
+                    roomCode = response.roomCode;
+                    document.getElementById('roomCodeDisplay').textContent = roomCode;
+                    document.getElementById('startGameBtn').style.display = 'block';
+                    showScreen('lobbyScreen');
+                }
+            });
+        }
+
+        function joinRoom() {
+            const code = document.getElementById('roomCodeInput').value.toUpperCase();
+            const name = document.getElementById('playerNameInput').value.trim();
+            
+            if (!code || !name) {
+                alert('Please enter room code and your name');
+                return;
+            }
+
+            socket.emit('join-room', { roomCode: code, playerName: name }, (response) => {
+                if (response.success) {
+                    roomCode = code;
+                    document.getElementById('roomCodeDisplay').textContent = code;
+                    showScreen('lobbyScreen');
+                } else {
+                    alert(response.error);
+                }
+            });
+        }
+
+        function updatePlayersList(players, listId) {
+            const list = document.getElementById(listId);
+            list.innerHTML = players.map(p => `
+                <div class="player">
+                    <span>${p.name}</span>
+                    <span class="points">${p.score} points</span>
+                </div>
+            `).join('');
+        }
+
+        function startGame() {
+            socket.emit('start-game');
+        }
+
+        function askQuestion() {
+            const question = document.getElementById('questionInput').value;
+            const answer = document.getElementById('answerInput').value;
+            const points = parseInt(document.getElementById('pointsInput').value);
+            
+            if (!question || !answer) {
+                alert('Please enter question and answer');
+                return;
+            }
+
+            socket.emit('ask-question', { question, answer, points });
+            document.getElementById('questionInput').value = '';
+            document.getElementById('answerInput').value = '';
+        }
+
+        function buzz() {
+            socket.emit('buzz');
+            document.getElementById('buzzBtn').style.display = 'none';
+        }
+
+        function judgeAnswer(correct) {
+            socket.emit('judge-answer', { correct });
+            document.getElementById('judgeControls').style.display = 'none';
+        }
+
+        // Socket event listeners
+        socket.on('player-joined', ({ players }) => {
+            updatePlayersList(players, 'playersList');
+        });
+
+        socket.on('player-left', ({ players }) => {
+            updatePlayersList(players, 'playersList');
+            updatePlayersList(players, 'gamePlayersList');
+        });
+
+        socket.on('game-started', () => {
+            showScreen('gameScreen');
+            if (isHost) {
+                document.getElementById('hostControls').style.display = 'block';
+            } else {
+                document.getElementById('playerView').style.display = 'block';
+            }
+        });
+
+        socket.on('question-asked', ({ question, points }) => {
+            if (isHost) return;
+            
+            document.getElementById('questionDisplay').style.display = 'block';
+            document.getElementById('questionText').textContent = question;
+            document.getElementById('questionPoints').textContent = `${points} points`;
+            document.getElementById('buzzBtn').style.display = 'block';
+            document.getElementById('buzzedMessage').style.display = 'none';
+        });
+
+        socket.on('player-buzzed', ({ playerId, playerName }) => {
+            if (isHost) {
+                document.getElementById('buzzedPlayerName').textContent = `${playerName} buzzed in!`;
+                document.getElementById('judgeControls').style.display = 'block';
+            } else {
+                document.getElementById('buzzBtn').style.display = 'none';
+                document.getElementById('buzzedMessage').textContent = `${playerName} buzzed in!`;
+                document.getElementById('buzzedMessage').style.display = 'block';
+            }
+        });
+
+        socket.on('answer-judged', ({ correct, playerName, allScores }) => {
+            updatePlayersList(allScores, 'gamePlayersList');
+            
+            if (!isHost) {
+                const msg = correct ? `${playerName} was correct! ✓` : `${playerName} was incorrect ✗`;
+                document.getElementById('buzzedMessage').textContent = msg;
+                setTimeout(() => {
+                    document.getElementById('questionDisplay').style.display = 'none';
+                }, 2000);
+            }
+        });
+
+        socket.on('host-left', () => {
+            alert('Host has left the game');
+            location.reload();
+        });
+    </script>
+</body>
+</html>
